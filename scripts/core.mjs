@@ -40,7 +40,7 @@ export function parseCredentials(html) {
 // آی‌پی هر سرور هم اگر در صفحه باشد از همان‌جا برداشته می‌شود.
 export function parseServers(html) {
   const found = new Map();
-  const re = /\b(us|ca|uk|de|fr)(\d+)\.vpnbook\.com\b/g;
+  const re = /\b([a-z]{2})(\d+)\.vpnbook\.com\b/g;
   let m;
   while ((m = re.exec(html)) !== null) {
     const hostname = m[0];
@@ -50,7 +50,7 @@ export function parseServers(html) {
     const ip = around.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/)?.[0] || null;
     found.set(hostname, {
       hostname,
-      country: COUNTRY[m[1]],
+      country: COUNTRY[m[1]] || m[1].toUpperCase(),
       ip,
     });
   }
