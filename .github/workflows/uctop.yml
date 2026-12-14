@@ -1,0 +1,39 @@
+name: Update UCTop
+
+on:
+  schedule:
+    # هر ۸ ساعت یک بار (به وقت UTC)
+    - cron: "0 */8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: uctop-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build subscription
+        run: node scripts/update.mjs
+
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- UCTop.txt; then
+            echo "No change."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add UCTop.txt
+          git commit -m "Update UCTop subscription configs"
+          git push
