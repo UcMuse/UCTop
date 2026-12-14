@@ -162,8 +162,8 @@ export async function buildSubscription() {
     if (r.status === "fulfilled") lines.push(r.value.line);
     else errors.push(String(r.reason?.message || r.reason));
   }
-  // خروجی ناقص ذخیره نمی‌شود؛ فایل قبلی می‌ماند و اجرای بعدی دوباره تلاش می‌کند.
-  if (errors.length) {
+  // اگر کمتر از ۱۰ کانفیگ ساخته شد، فایل قبلی می‌ماند؛ وگرنه خروجی تازه ذخیره می‌شود.
+  if (lines.length < 10) {
     throw new Error(
       `فقط ${lines.length} از ${jobs.length} کانفیگ ساخته شد. خطاها: ${errors.join(" | ")}`,
     );
