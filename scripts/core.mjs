@@ -72,18 +72,47 @@ async function resolveIp(hostname) {
   return ip;
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function fetchOvpn(server, protocol) {
   const ip = server.ip || (await resolveIp(server.hostname));
   const url =
     `${API_URL}?hostname=${encodeURIComponent(server.hostname)}` +
     `&protocol=${protocol.id}&ip=${encodeURIComponent(ip)}`;
-  const r = await fetch(url, { headers: HEADERS });
-  if (!r.ok) throw new Error(`${server.hostname} ${protocol.id}: ${r.status}`);
-  const text = await r.text();
-  if (!/^\s*client\b/m.test(text) || !text.includes("remote ")) {
-    throw new Error(`${server.hostname} ${protocol.id}: خروجی کانفیگ نیست`);
+  let lastError;
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    try {
+      const r = await fetch(url, { headers: HEADERS });
+      if (!r.ok) throw new Error(`${server.hostname} ${protocol.id}: ${r.status}`);
+      const text = await r.text();
+      if (!/^\s*client\b/m.test(text) || !text.includes("remote ")) {
+        throw new Error(`${server.hostname} ${protocol.id}: خروجی کانفیگ نیست`);
+      }
+      return text;
+    } catch (e) {
+      lastError = e;
+      if (attempt < 5) await sleep(attempt * 2000);
+    }
   }
-  return text;
+  throw lastError;
+}
+
+// اجرای هم‌زمان محدود، تا سایت درخواست‌ها را رد نکند.
+async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      try {
+        results[i] = { status: "fulfilled", value: await fn(items[i]) };
+      } catch (reason) {
+        results[i] = { status: "rejected", reason };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 // نام کاربری و رمز داخل خود کانفیگ گذاشته می‌شود.
@@ -118,27 +147,26 @@ export async function buildSubscription() {
 
   const jobs = [];
   for (const server of servers) {
-    for (const protocol of PROTOCOLS) {
-      jobs.push(
-        fetchOvpn(server, protocol).then((ovpn) => ({
-          server,
-          protocol,
-          line: `${protocol.proto}:${server.country}:${toBase64(
-            embedCredentials(ovpn, credentials),
-          )}`,
-        })),
-      );
-    }
+    for (const protocol of PROTOCOLS) jobs.push({ server, protocol });
   }
-  const results = await Promise.allSettled(jobs);
+  const results = await mapLimit(jobs, 4, async ({ server, protocol }) => ({
+    server,
+    protocol,
+    line: `${protocol.proto}:${server.country}:${toBase64(
+      embedCredentials(await fetchOvpn(server, protocol), credentials),
+    )}`,
+  }));
   const lines = [];
   const errors = [];
   for (const r of results) {
     if (r.status === "fulfilled") lines.push(r.value.line);
     else errors.push(String(r.reason?.message || r.reason));
   }
-  if (!lines.length) {
-    throw new Error(`هیچ کانفیگی ساخته نشد. خطاها: ${errors.join(" | ")}`);
+  // خروجی ناقص ذخیره نمی‌شود؛ فایل قبلی می‌ماند و اجرای بعدی دوباره تلاش می‌کند.
+  if (errors.length) {
+    throw new Error(
+      `فقط ${lines.length} از ${jobs.length} کانفیگ ساخته شد. خطاها: ${errors.join(" | ")}`,
+    );
   }
   return {
     content: lines.join("\n") + "\n",
