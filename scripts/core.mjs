@@ -33,7 +33,7 @@ export function parseCredentials(html) {
     text.match(/Password[:\s]+([A-Za-z0-9._!@#$%^&*+-]+)/i)?.[1] ||
     html.match(/Password[\s\S]{0,300}?<code[^>]*>([^<]+)<\/code>/i)?.[1]?.trim();
   if (!pass) throw new Error("رمز در صفحه پیدا نشد");
-  return { username: user, password: pass };
+  return { username: user.replace(/\.+$/, ""), password: pass.replace(/\.+$/, "") };
 }
 
 // سرورها از خود صفحه خوانده می‌شوند تا اگر سروری عوض شد، ورکر خودش بفهمد.
