@@ -1,0 +1,41 @@
+name: Update Proton
+
+on:
+  schedule:
+    # هر ۸ ساعت یک بار (به وقت UTC)
+    - cron: "17 */8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: proton-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install proton-client==0.5.1 requests
+      - name: Build subscription
+        env:
+          PROTON_USERNAME: ${{ secrets.PROTON_USERNAME }}
+          PROTON_PASSWORD: ${{ secrets.PROTON_PASSWORD }}
+        run: python scripts/proton_update.py
+      - name: Commit if changed
+        run: |
+          git add Proton.txt
+          if git diff --cached --quiet; then
+            echo "No change."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update Proton subscription configs"
+          git push
