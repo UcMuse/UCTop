@@ -258,13 +258,43 @@ def parse_configs(blob: bytes):
     return configs
 
 
+def template_configs():
+    """کانفیگ‌های رسمی استخراج‌شده در ۲۰۲۶-۱۲-۲۲.
+
+    ورود خودکار ZoogVPN کپچا می‌خواهد و از گیت‌هاب ممکن نیست، پس قالب
+    رسمی هر سرور نگه داشته می‌شود و هر اجرا فقط آی‌پی‌های پشت هاست‌ها
+    را تازه می‌کند. اگر روزی ورود بدون کپچا ممکن شد، مسیر حساب در
+    load_configs خودبه‌خود کانفیگ تازه می‌گیرد.
+    """
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "zoog_templates.json")
+    with open(path, encoding="utf-8") as handle:
+        templates = json.load(handle)
+    configs = []
+    for country, protos in templates.items():
+        for proto, encoded in protos.items():
+            text = base64.b64decode(encoded).decode("utf-8", "replace")
+            config = make_config(country, proto, text)
+            if config:
+                configs.append(config)
+    return configs
+
+
 def load_configs():
     # برای تست محلی می‌شود مسیر زیپ دانلودشده را داد.
     local = os.environ.get("ZOOG_ZIP_PATH", "").strip()
     if local:
         with open(local, "rb") as handle:
             return parse_configs(handle.read())
-    return fetch_configs_from_api()
+    try:
+        configs = fetch_configs_from_api()
+        if configs:
+            return configs
+        print("::warning::zoog account returned no configs; using templates")
+    except Exception as exc:  # ورود کپچا می‌خواهد: قالب رسمی + آی‌پی تازه
+        print(f"::warning::zoog account login unavailable ({exc}); "
+              "using official templates with fresh IPs")
+    return template_configs()
 
 
 def build_rows(configs) -> list:
