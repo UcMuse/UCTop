@@ -64,6 +64,18 @@ def api_request(path: str, token: str = "", payload=None, timeout=30):
         return response.headers, response.read()
 
 
+def error_detail(exc: Exception) -> str:
+    """متن خطای سرور را بدون هیچ اطلاعاتی از حساب برمی‌گرداند."""
+    body = ""
+    if hasattr(exc, "read"):
+        try:
+            body = exc.read().decode("utf-8", "replace")[:300]
+        except Exception:
+            body = ""
+    code = getattr(exc, "code", "")
+    return f"HTTP {code} {body}".strip()
+
+
 def login(email: str, password: str) -> str:
     last_error = None
     for payload in (
@@ -71,13 +83,21 @@ def login(email: str, password: str) -> str:
         {"email": email, "password": password, "g-recaptcha-response": ""},
     ):
         try:
-            headers, _ = api_request("/users/login", payload=payload)
+            headers, body = api_request("/users/login", payload=payload)
             auth = headers.get("Authorization", "")
             if auth.startswith("Bearer "):
                 return auth[len("Bearer "):].strip()
+            data = json.loads(body or b"{}")
+            token = (
+                data.get("data", {}).get("user", {}).get("token")
+                or data.get("data", {}).get("token")
+                or data.get("token")
+            )
+            if token:
+                return token
             last_error = "login response has no token"
         except Exception as exc:  # کپچا، رمز اشتباه یا قطع شبکه
-            last_error = str(exc)
+            last_error = error_detail(exc)
         time.sleep(3)
     raise RuntimeError(f"login failed: {last_error}")
 
@@ -231,6 +251,8 @@ def main() -> int:
     try:
         configs = load_configs()
     except Exception as exc:  # ورود یا دانلود نشد: فایل قبلی می‌ماند
+        # خطا به صورت annotation گیت‌هاب هم چاپ می‌شود تا بدون لاگ دیده شود
+        print(f"::error::zoog download/parse failed: {exc}")
         print(f"zoog download/parse failed: {exc}", file=sys.stderr)
         return 1
     if not configs:
