@@ -76,30 +76,85 @@ def error_detail(exc: Exception) -> str:
     return f"HTTP {code} {body}".strip()
 
 
+def _swap_quarters(text: str) -> str:
+    chars = list(text)
+    quarter = len(chars) // 4
+    for offset in range(1, quarter, 2):
+        for part in (0, 1):
+            first = part * quarter + offset
+            second = quarter * (3 - part) + offset
+            chars[first], chars[second] = chars[second], chars[first]
+    return "".join(chars)
+
+
+def _xor(text: str) -> str:
+    key = "QK:w;_`2[u.F!*Gq"
+    return "".join(
+        chr(ord(char) ^ ord(key[index % len(key)]))
+        for index, char in enumerate(text)
+    )
+
+
+def restricted_encode(payload: dict) -> str:
+    """همان قالب مبهم مسیر ورود مناطق محدود در برنامه رسمی وب."""
+    text = json.dumps(payload, separators=(",", ":"))
+    text += "\x01" * (16 - len(text) % 16)
+    text = _xor(_swap_quarters(text))
+    return "".join(f"{ord(char):02x}" for char in text)
+
+
+def restricted_decode(body: bytes) -> dict:
+    text = bytes.fromhex(body.decode().strip()).decode("latin-1")
+    text = _swap_quarters(_xor(text))
+    return json.loads(text.replace("\x01", ""))
+
+
 def login(email: str, password: str) -> str:
-    last_error = None
-    for payload in (
-        {"email": email, "password": password},
-        {"email": email, "password": password, "g-recaptcha-response": ""},
-    ):
-        try:
-            headers, body = api_request("/users/login", payload=payload)
-            auth = headers.get("Authorization", "")
-            if auth.startswith("Bearer "):
-                return auth[len("Bearer "):].strip()
-            data = json.loads(body or b"{}")
-            token = (
-                data.get("data", {}).get("user", {}).get("token")
-                or data.get("data", {}).get("token")
-                or data.get("token")
-            )
-            if token:
-                return token
-            last_error = "login response has no token"
-        except Exception as exc:  # کپچا، رمز اشتباه یا قطع شبکه
-            last_error = error_detail(exc)
-        time.sleep(3)
-    raise RuntimeError(f"login failed: {last_error}")
+    errors = []
+    # مسیر ورود مناطق محدود کپچا نمی‌خواهد؛ اول همان را امتحان می‌کنیم.
+    try:
+        payload = restricted_encode(
+            {"email": email, "password": password, "g-recaptcha-response": ""}
+        )
+        request = urllib.request.Request(
+            f"{API_BASE}/users/restrictedLogin",
+            data=payload.encode(),
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Origin": "https://app.zoogvpn.net",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            data = restricted_decode(response.read())
+        token = data.get("token") or data.get("user", {}).get("token")
+        if token:
+            return token
+        errors.append("restricted login response has no token")
+    except Exception as exc:
+        errors.append(f"restricted: {error_detail(exc)}")
+    try:
+        headers, body = api_request(
+            "/users/login",
+            payload={"email": email, "password": password,
+                     "g-recaptcha-response": ""},
+        )
+        auth = headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            return auth[len("Bearer "):].strip()
+        data = json.loads(body or b"{}")
+        token = (
+            data.get("data", {}).get("user", {}).get("token")
+            or data.get("data", {}).get("token")
+            or data.get("token")
+        )
+        if token:
+            return token
+        errors.append("login response has no token")
+    except Exception as exc:  # کپچا، رمز اشتباه یا قطع شبکه
+        errors.append(error_detail(exc))
+    raise RuntimeError("login failed: " + " | ".join(errors))
 
 
 def fetch_configs_from_api():
