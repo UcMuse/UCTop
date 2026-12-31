@@ -18,6 +18,7 @@ import urllib.request
 PER_SOURCE = 30
 PER_COUNTRY = 12
 MIN_LINES = 10
+EXCLUDE_COUNTRIES = {"RU"}  # روسیه به خواست صاحب مخزن نمی‌آید
 OUT = os.path.join(os.path.dirname(__file__), "..", "Socks.txt")
 
 
@@ -62,7 +63,7 @@ def main():
         try:
             got = fn()
             print(f"{name}: {len(got)} socks5")
-            sources.append(got[:PER_SOURCE])
+            sources.append([x for x in got if x[2] not in EXCLUDE_COUNTRIES][:PER_SOURCE])
         except Exception as e:  # one dead source must not kill the update
             print(f"{name}: failed: {e}", file=sys.stderr)
             sources.append([])
@@ -77,6 +78,8 @@ def main():
                 continue
             host, port, cc = src[i]
             if not host or not (1 <= port <= 65535):
+                continue
+            if cc in EXCLUDE_COUNTRIES:
                 continue
             if len(cc) != 2 or not cc.isalpha():
                 cc = "ZZ"
