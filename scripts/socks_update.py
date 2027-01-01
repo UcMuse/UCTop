@@ -7,7 +7,10 @@ flag in the name. Sources (all publish country metadata as JSON):
   - monosans/proxy-list          (re-checked hourly, fastest first)
   - maximilianfeix/free-proxy-list (re-checked hourly, best first)
   - proxmint/free-proxy-list     (re-validated every 30 minutes)
-Top 30 of each source, deduplicated, at most 12 per country.
+Top 45 of each source, deduplicated, at most 12 per country.
+The top 5 of each source are always included; the rest rotate, so
+configs already in the previous Socks.txt are skipped while fresh
+ones are available (filled back only if fewer than 60 lines result).
 If fewer than 10 lines are built, the previous Socks.txt is kept.
 """
 import json
@@ -15,7 +18,9 @@ import os
 import sys
 import urllib.request
 
-PER_SOURCE = 30
+PER_SOURCE = 45
+PINNED_PER_SOURCE = 5
+ROTATION_FLOOR = 60
 PER_COUNTRY = 12
 MIN_LINES = 10
 EXCLUDE_COUNTRIES = {"RU"}  # روسیه به خواست صاحب مخزن نمی‌آید
@@ -68,29 +73,59 @@ def main():
             print(f"{name}: failed: {e}", file=sys.stderr)
             sources.append([])
 
+    previous = set()
+    try:
+        with open(OUT, encoding="utf-8") as f:
+            previous = {line.strip() for line in f if line.strip()}
+    except OSError:
+        pass
+
     seen = set()
     per_country = {}
     lines = []
+
+    def take(host, port, cc):
+        if not host or not (1 <= port <= 65535):
+            return False
+        if cc in EXCLUDE_COUNTRIES:
+            return False
+        if len(cc) != 2 or not cc.isalpha():
+            cc = "ZZ"
+        key = (host, port)
+        if key in seen or per_country.get(cc, 0) >= PER_COUNTRY:
+            return False
+        seen.add(key)
+        per_country[cc] = per_country.get(cc, 0) + 1
+        lines.append(f"Socks:{cc}:{host}:{port}")
+        return True
+
+    def line_of(entry):
+        host, port, cc = entry
+        if len(cc) != 2 or not cc.isalpha():
+            cc = "ZZ"
+        return f"Socks:{cc}:{host}:{port}"
+
     # interleave the three sources so the head of the file mixes all of them
-    for i in range(PER_SOURCE):
+    # pass 1: top 5 of each source, always included
+    # pass 2: the rest, rotating: skip configs from the previous file
+    # pass 3: only if too few fresh ones, fill back from the previous set
+    for i in range(PINNED_PER_SOURCE):
+        for src in sources:
+            if i < len(src):
+                take(*src[i])
+    deferred = []
+    for i in range(PINNED_PER_SOURCE, PER_SOURCE):
         for src in sources:
             if i >= len(src):
                 continue
-            host, port, cc = src[i]
-            if not host or not (1 <= port <= 65535):
-                continue
-            if cc in EXCLUDE_COUNTRIES:
-                continue
-            if len(cc) != 2 or not cc.isalpha():
-                cc = "ZZ"
-            key = (host, port)
-            if key in seen:
-                continue
-            if per_country.get(cc, 0) >= PER_COUNTRY:
-                continue
-            seen.add(key)
-            per_country[cc] = per_country.get(cc, 0) + 1
-            lines.append(f"Socks:{cc}:{host}:{port}")
+            if line_of(src[i]) in previous:
+                deferred.append(src[i])
+            else:
+                take(*src[i])
+    for entry in deferred:
+        if len(lines) >= ROTATION_FLOOR:
+            break
+        take(*entry)
 
     print(f"built {len(lines)} lines, countries: {sorted(per_country)}")
     if len(lines) < MIN_LINES:
