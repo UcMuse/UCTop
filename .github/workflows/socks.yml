@@ -3,7 +3,7 @@ name: Update Socks
 on:
   schedule:
     # هر ۲ ساعت یک بار (به وقت UTC); پروکسی عمومی عمر کوتاهی دارد
-    - cron: "17 */2 * * *"
+    - cron: "17 */4 * * *"
   workflow_dispatch:
 
 permissions:
